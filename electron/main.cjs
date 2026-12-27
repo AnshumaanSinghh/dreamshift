@@ -2097,7 +2097,7 @@ const item = (en, id, accelerator, local = false) => {
   const own = platform.personalKey(accelerator, ownKeys);
   if (own !== accelerator) {
     const spec = platform.keysToSpec(own);
-    if (local || !spec) return { label: own ? `${label} (${platform.keyLabel(spec ?? own)})` : label, click: () => cmd(id) };
+    if (local || !spec || !platform.isMenuAccel(spec)) return { label: own ? `${label} (${platform.keyLabel(spec ?? own)})` : label, click: () => cmd(id) };
     return { label, accelerator: platform.accel(spec), click: () => cmd(id) };
   }
   return local ? { label: `${label} (${platform.keyLabel(accelerator)})`, click: () => cmd(id) } : { label, accelerator: platform.accel(accelerator), click: () => cmd(id) };
