@@ -1075,3 +1075,27 @@ test('pptx: a larger first run does not scale later default-sized runs in the sa
   }), '');
   assert.match(html, /<p style="font-size:5cqw">.*<span style="font-size:1\.875cqw">revenue growth<\/span><\/p>/);
 });
+
+test('pptx: each bullet level takes its own text size from the layout, the rest from the master', () => {
+  const rel = (type: string, target: string) => `<Relationships><Relationship Id="rId1" Type="${R}/${type}" Target="${target}"/></Relationships>`;
+  const part = (name: string, shapes: string, extra = '') => `<p:${name} xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>${shapes}</p:spTree></p:cSld>${extra}</p:${name}>`;
+  const sp = (body: string) => `<p:sp><p:nvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody>${body}</p:txBody></p:sp>`;
+  const p = (text: string, lvl: number) => `<a:p><a:pPr lvl="${lvl}"/><a:r><a:t>${text}</a:t></a:r></a:p>`;
+  const lvl = (n: number, sz: number) => `<a:lvl${n}pPr><a:defRPr sz="${sz}"/></a:lvl${n}pPr>`;
+  // Points of each paragraph: the slide is 7.2 in (9144000 EMU) wide.
+  const sizes = (layout: string) => {
+    const html = pptxPage('d.pptx', zip({
+      'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>`,
+      'ppt/_rels/presentation.xml.rels': rel('slide', 'slides/slide1.xml'),
+      'ppt/slides/slide1.xml': part('sld', sp(p('Top', 0) + p('Sub', 1))),
+      'ppt/slides/_rels/slide1.xml.rels': rel('slideLayout', '../slideLayouts/slideLayout1.xml'),
+      'ppt/slideLayouts/slideLayout1.xml': part('sldLayout', sp(`<a:lstStyle>${layout}</a:lstStyle>`)),
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rel('slideMaster', '../slideMasters/slideMaster1.xml'),
+      'ppt/slideMasters/slideMaster1.xml': part('sldMaster', '', `<p:txStyles><p:bodyStyle>${lvl(1, 2800) + lvl(2, 2400)}</p:bodyStyle></p:txStyles>`),
+    }), '');
+    return ['Top', 'Sub'].map((t) => Math.round((Number(new RegExp(`<p style="font-size:([\\d.]+)cqw[^"]*">[^<]*${t}<`).exec(html)?.[1]) * 9144000) / 1270000));
+  };
+  assert.deepEqual(sizes(lvl(1, 3200) + lvl(2, 2000)), [32, 20], 'both levels set on the layout');
+  assert.deepEqual(sizes(lvl(1, 3200)), [32, 24], 'only the first level on the layout: the second keeps the master’s');
+  assert.deepEqual(sizes(''), [28, 24], 'nothing on the layout');
+});

@@ -1048,7 +1048,21 @@ const IMG_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/
 type Rels = ReturnType<typeof rels>;
 type Box = { x: number; y: number; w: number; h: number };
 type ShapeBox = Box & { rotation: number };
-type Ph = { box?: ShapeBox; size?: number; anchor?: string; algn?: string; color?: string };
+/** `size`: the text size of each of the nine levels (index = `a:pPr` `lvl`), as its list style sets it. */
+type Ph = { box?: ShapeBox; size?: (number | undefined)[]; anchor?: string; algn?: string; color?: string };
+
+/** A list style's text size for each of PowerPoint's nine levels (`a:lvl1pPr` … `a:lvl9pPr`); a level without one takes
+ *  the style's default (`a:defPPr`), else none, so it comes from the next style down (layout, master). */
+function levelSizes(lst: XmlNode | undefined): (number | undefined)[] | undefined {
+  if (!lst) return undefined;
+  const sz = (n: XmlNode | undefined) => {
+    const v = child(n, 'defRPr')?.attrs.sz;
+    return v ? Number(v) : undefined;
+  };
+  const def = sz(child(lst, 'defPPr'));
+  const out = Array.from({ length: 9 }, (_, i) => sz(child(lst, `lvl${i + 1}pPr`)) ?? def);
+  return out.some((v) => v !== undefined) ? out : undefined;
+}
 
 function xfrmOf(n: XmlNode | undefined): ShapeBox | undefined {
   const x = n && (n.name === 'xfrm' ? n : child(child(n, 'spPr') ?? child(n, 'grpSpPr') ?? n, 'xfrm'));
@@ -1233,8 +1247,8 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
       const ph = find(child(sp, 'nvSpPr'), 'ph');
       if (!ph) continue;
       const info: Ph = { box: xfrmOf(sp), anchor: find(child(sp, 'txBody'), 'bodyPr')?.attrs.anchor };
-      const s = find(find(child(sp, 'txBody'), 'lstStyle'), 'defRPr')?.attrs.sz;
-      if (s) info.size = Number(s);
+      const s = levelSizes(find(child(sp, 'txBody'), 'lstStyle'));
+      if (s) info.size = s;
       const al = find(find(child(sp, 'txBody'), 'lstStyle'), 'lvl1pPr')?.attrs.algn;
       if (al) info.algn = al;
       const c = color(find(find(child(sp, 'txBody'), 'lstStyle'), 'defRPr'));
@@ -1251,23 +1265,25 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
     const alt = type === 'ctrTitle' ? 'title' : type === 'subTitle' ? 'body' : type;
     const pick = (k: 'box' | 'size' | 'anchor' | 'algn' | 'color') =>
       (ph.attrs.idx ? lay.byIdx.get(ph.attrs.idx)?.[k] : undefined) ?? lay.byType.get(type)?.[k] ?? lay.byType.get(alt)?.[k] ?? mas.byType.get(type)?.[k] ?? mas.byType.get(alt)?.[k];
-    return { box: pick('box') as ShapeBox | undefined, size: pick('size') as number | undefined, anchor: pick('anchor') as string | undefined, algn: pick('algn') as string | undefined, color: pick('color') as string | undefined };
+    return { box: pick('box') as ShapeBox | undefined, size: pick('size') as Ph['size'], anchor: pick('anchor') as string | undefined, algn: pick('algn') as string | undefined, color: pick('color') as string | undefined };
   };
   const fs = (hundredths: number) => `${((hundredths / 100) * 12700 * 100) / cx}cqw`;
   const pct = (b: Box) => `left:${(b.x / cx) * 100}%;top:${(b.y / cy) * 100}%;width:${(b.w / cx) * 100}%;height:${(b.h / cy) * 100}%`;
   const rotationCss = (box: ShapeBox) => box.rotation ? `;transform:rotate(${box.rotation}deg)` : '';
 
-  const paras = (body: XmlNode | undefined, kind: string, phSize: number | undefined, bullets: boolean, phAlgn?: string): string => {
+  const paras = (body: XmlNode | undefined, kind: string, phSize: number | Ph['size'], bullets: boolean, phAlgn?: string): string => {
     if (!body) return '';
     let h = '';
-    const listSize = find(child(body, 'lstStyle'), 'defRPr')?.attrs.sz;
+    // Each level's own size: the shape's list style, else its placeholder's, else the master's text styles.
+    const listSize = levelSizes(child(body, 'lstStyle'));
+    const phAt = (lvl: number) => (Array.isArray(phSize) ? phSize[lvl] : phSize);
     // Numbered lists: the running number of each level, and the kind of list it counts.
     const counts = new Map<number, { n: number; list: string }>();
     for (const p of kids(body, 'p')) {
       const pPr = child(p, 'pPr');
       const lvl = Math.min(8, Math.max(0, Math.floor(Number(pPr?.attrs.lvl)) || 0)); // PowerPoint has nine levels
       const algn = pPr?.attrs.algn ?? find(child(body, 'lstStyle'), `lvl${lvl + 1}pPr`)?.attrs.algn ?? phAlgn ?? (kind === 'other' ? undefined : defAlgn(kind, lvl));
-      const base = Number(listSize ?? phSize ?? defSize(kind, lvl) ?? 1800);
+      const base = Number(listSize?.[lvl] ?? phAt(lvl) ?? defSize(kind, lvl) ?? 1800);
       let inner = '';
       let first: number | undefined;
       for (const r of p.children) {
